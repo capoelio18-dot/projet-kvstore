@@ -27,6 +27,10 @@ defmodule KVStore.Server do
   # Node-addressed API -- used by the router and by rebalancing
   # ------------------------------------------------------------------
 
+  # on regroupe ici les fonctions qui permettent de contacter un noeud précis
+  # elles sont utilisées par le router pour envoyer les opérations au bon serveur et par le rebalancing pour déplacer les données
+
+  # on démarre le GenServer sur le noeud actuel
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: @name)
 
   @doc """
@@ -37,28 +41,29 @@ defmodule KVStore.Server do
   distribution in Erlang.  A remote node may be down, so go through
   `safe_call/2` at the bottom of this file rather than calling directly.
   """
-  @spec put(node(), term(), term()) :: :ok | {:error, term()}
-  def put(node, key, value) do
-    # TODO (version 1)
-    _ = {node, key, value}
-    {:error, :not_implemented}
-  end
 
-  @doc "Reads `key` from `node`."
+  # TODO (version 1)
+  # on envoie une demande au GenServer du noeud indiqué pour stocker la valeur associée à la clé
+  # safe_call gère les erreurs de communication et unwrap récupère la réponse
+  @spec put(node(), term(), term()) :: :ok | {:error, term()}
+  def put(node, key, value), do: unwrap(safe_call(node, {:put, key, value}))
+
+
+    @doc "Reads `key` from `node`."
+  # TODO (version 1)
+  # on envoie une demande au GenServer du noeud indiqué pour récupérer la valeur associée à la clé
+  # safe_call gère les erreurs de communication et unwrap simplifie la réponse reçue
   @spec get(node(), term()) :: {:ok, term()} | {:error, :not_found | term()}
-  def get(node, key) do
-    # TODO (version 1)
-    _ = {node, key}
-    {:error, :not_implemented}
-  end
+  def get(node, key), do: unwrap(safe_call(node, {:get, key}))
+
 
   @doc "Deletes `key` from `node`."
+  # TODO (version 1)
+  # on envoie une demande au GenServer du noeud indiqué pour supprimer la clé
+  # safe_call gère les erreurs de communication et unwrap simplifie la réponse reçue
   @spec delete(node(), term()) :: :ok | {:error, term()}
-  def delete(node, key) do
-    # TODO (version 1)
-    _ = {node, key}
-    {:error, :not_implemented}
-  end
+  def delete(node, key), do: unwrap(safe_call(node, {:delete, key}))
+
 
   @doc """
   Stores a batch of `{key, value}` entries on `node`.
@@ -85,19 +90,30 @@ defmodule KVStore.Server do
   # Local API -- the grading harness calls the first two, do not rename them
   # ------------------------------------------------------------------
 
+  # on regroupe ici les fonctions qui permettent d'accéder directement aux données stockées sur le serveur actuel
+
   @doc "Every key stored **on this node**.  Never forwards the question."
+  # on demande au GenServer local de renvoyer toutes les clés qu'il stocke sans contacter les autres noeuds
   @spec local_keys() :: [term()]
   def local_keys, do: GenServer.call(@name, :local_keys)
 
   @doc "Reads `key` **on this node only**.  Never forwards the request."
+  # on envoie une demande au GenServer local pour récupérer la valeur associée à une clé précise
+  # on utilise @name pour contacter le bon processus et on lui transmet la clé recherchée
   @spec local_fetch(term()) :: {:ok, term()} | :error
   def local_fetch(key), do: GenServer.call(@name, {:local_fetch, key})
 
   @doc "A snapshot of everything this node stores, used by rebalancing."
+  # on envoie une demande au GenServer local pour récupérer toutes les paires clé-valeur qu'il stocke
+  # cette fonction est notamment utilisée lors du rebalancing pour redistribuer les données entre les noeuds
   @spec local_entries() :: [{term(), term()}]
   def local_entries, do: GenServer.call(@name, :local_entries)
 
   @doc "A summary of this node; handy from a remote shell."
+  # on crée une map qui rassemble les informations principales du noeud actuel
+  # node contient le nom du noeud et role indique son rôle dans le système
+  # servers contient la liste des serveurs actifs et replication_factor indique combien de serveurs stockent chaque donnée
+  # keys contient le nombre de clés stockées localement sur ce noeud
   @spec info() :: map()
   def info do
     %{
@@ -129,28 +145,47 @@ defmodule KVStore.Server do
   # GenServer callbacks
   # ------------------------------------------------------------------
 
+  # on regroupe ici les fonctions appelées automatiquement par le GenServer pour gérer les demandes et les événements
+
+  # on indique qu'on implémente le callback init prévu par le comportement GenServer
   @impl true
+  # on initialise le GenServer en définissant son état de départ
   def init(_opts) do
+    # on affiche un message pour indiquer que le serveur est prêt sur ce noeud
     Logger.info("storage server ready on #{node()}")
     # The state is simply a map from key to value.
+    # on initialise l'état du serveur avec une map vide qui contiendra les paires clé-valeur
     {:ok, %{data: %{}}}
   end
 
+  # TODO (version 1): store the value, reply :ok
   @impl true
-  def handle_call({:put, _key, _value}, _from, state) do
-    # TODO (version 1): store the value, reply :ok
-    {:reply, {:error, :not_implemented}, state}
+  # on traite une demande put pour enregistrer une valeur dans les données du serveur
+  def handle_call({:put, key, value}, _from, state) do
+    # on ajoute la paire clé-valeur dans la map data de l'état actuel
+    # on renvoie :ok à celui qui a envoyé la demande et on transmet le nouvel état au GenServer
+    {:reply, :ok, %{state | data: Map.put(state.data, key, value)}}
   end
 
-  def handle_call({:get, _key}, _from, state) do
-    # TODO (version 1): reply {:ok, value} or {:error, :not_found}
-    {:reply, {:error, :not_implemented}, state}
+  # TODO (version 1): reply {:ok, value} or {:error, :not_found}
+  # on traite une demande get pour récupérer la valeur associée à une clé
+  def handle_call({:get, key}, _from, state) do
+    # on vérifie si la clé existe dans la map data de l'état actuel
+    case Map.fetch(state.data, key) do
+      # si la clé existe, on renvoie sa valeur à celui qui a envoyé le call
+      {:ok, value} -> {:reply, {:ok, value}, state}
+      # si la clé n'existe pas, on renvoie une erreur indiquant qu'elle est introuvable
+      :error -> {:reply, {:error, :not_found}, state}
+    end
   end
 
-  def handle_call({:delete, _key}, _from, state) do
-    # TODO (version 1): remove the key, reply :ok
-    # Deleting a key that is not there is :ok, not an error.
-    {:reply, {:error, :not_implemented}, state}
+  # TODO (version 1): remove the key, reply :ok
+  # Deleting a key that is not there is :ok, not an error.
+  # on traite une demande delete pour supprimer une clé des données du serveur
+  def handle_call({:delete, key}, _from, state) do
+    # on supprime la clé de la map data, même si elle n'existe pas
+    # on renvoie :ok à celui qui a envoyé le call et on transmet le nouvel état au GenServer
+    {:reply, :ok, %{state | data: Map.delete(state.data, key)}}
   end
 
   def handle_call({:merge, _entries}, _from, state) do
@@ -163,45 +198,65 @@ defmodule KVStore.Server do
     {:reply, {:error, :not_implemented}, state}
   end
 
+  # on traite une demande local_keys pour récupérer toutes les clés stockées sur le serveur actuel
+  # on renvoie la liste des clés au demandeur et on conserve l'état actuel puisque aucune donnée n'est modifiée
   def handle_call(:local_keys, _from, state), do: {:reply, Map.keys(state.data), state}
+  # on traite une demande local_entries pour récupérer toutes les paires clé-valeur stockées sur le serveur actuel
+  # on transforme la map en liste de tuples et on renvoie le résultat sans modifier l'état actuel
   def handle_call(:local_entries, _from, state), do: {:reply, Map.to_list(state.data), state}
 
+  # on traite une demande local_fetch pour récupérer la valeur associée à une clé précise
+  # on utilise Map.fetch pour chercher la clé et on renvoie le résultat sans modifier l'état actuel
   def handle_call({:local_fetch, key}, _from, state) do
     {:reply, Map.fetch(state.data, key), state}
   end
 
   @impl true
+  # on traite une notification indiquant que la liste des noeuds actifs a changé
   def handle_info({:membership_changed, old, new}, state) do
+    # on affiche l'ancienne et la nouvelle liste des noeuds pour suivre le changement
     Logger.info("membership changed #{inspect(old)} -> #{inspect(new)}, rebalancing")
-
     # In a task, not here: rebalancing does remote calls, and two servers
     # rebalancing at the same time would call each other and deadlock if each
     # one did it from inside its own `handle_info/2`.  Try it, once, to see.
+    # on lance le rebalancing dans une tâche séparée pour ne pas bloquer le GenServer
+    # cela évite que deux serveurs qui se redistribuent leurs données attendent chacun une réponse de l'autre
     Task.Supervisor.start_child(KVStore.TaskSupervisor, fn -> Rebalance.run(old, new) end)
-
+    # on indique qu'on ne renvoie aucune réponse directe et qu'on conserve l'état actuel
     {:noreply, state}
   end
 
+  # on traite les messages qui ne correspondent à aucun cas particulier
+  # on ne renvoie aucune réponse et on conserve l'état actuel du serveur
   def handle_info(_message, state), do: {:noreply, state}
 
   # ------------------------------------------------------------------
   # Helpers
   # ------------------------------------------------------------------
 
+  # on regroupe ici les fonctions auxiliaires qui facilitent le fonctionnement des autres fonctions du module
+
   @doc """
   A `GenServer.call/3` to a possibly dead node, turned into a tagged tuple
   instead of an exit signal -- a call to a node that is gone does not return
   an error, it kills the calling process.
   """
+  # on définit une fonction qui permet d'envoyer une demande à un GenServer situé sur un noeud précis
+  # on indique que la fonction peut renvoyer soit une réponse dans un tuple :ok, soit une erreur dans un tuple :error
   @spec safe_call(node(), term()) :: {:ok, term()} | {:error, term()}
   def safe_call(node, message) do
+    # on contacte le GenServer du noeud indiqué et on attend sa réponse pendant le délai maximal autorisé
+    # on place la réponse dans un tuple :ok pour distinguer les appels réussis des appels en erreur
     {:ok, GenServer.call({@name, node}, message, KVStore.request_timeout())}
   catch
+    # si l'appel provoque un exit, on l'intercepte pour éviter que le processus appelant s'arrête
+    # on transforme cet exit en tuple :error qui indique que le noeud n'est pas disponible
     :exit, reason -> {:error, {:node_unavailable, node, reason}}
   end
 
   # Unwraps what safe_call/2 returns: the server's own reply, or the error.
   @doc false
+  # on récupère directement la réponse du serveur ou on conserve l'erreur renvoyée par safe_call/2
   def unwrap({:ok, reply}), do: reply
   def unwrap({:error, _} = error), do: error
 end
