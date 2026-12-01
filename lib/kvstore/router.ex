@@ -30,12 +30,29 @@ defmodule KVStore.Router do
   # TODO (version 2): send it to all N replicas.
   # on définit une fonction qui permet d'enregistrer une valeur associée à une clé
   def put(key, value) do
-    # on cherche les serveurs responsables de cette clé
     case replicas(key) do
       # si aucun serveur n'est disponible, on renvoie une erreur
       [] -> {:error, :no_servers}
-      # sinon, on récupère le serveur principal et on lui transmet la demande d'enregistrement
-      [primary | _] -> Server.put(primary, key, value)
+      nodes ->
+        # on parcourt chaque serveur de la liste nodes pour lui envoyer la valeur à enregistrer
+        # on crée une tâche qui appelle Server.put avec le serveur actuel, la clé et la valeur
+        # Task.async permet de lancer cette écriture sans attendre que les autres serveurs aient terminé
+        tasks =
+          Enum.map(nodes, fn node ->
+            Task.async(fn -> Server.put(node, key, value) end)
+          end)
+        # on récupère le résultat de chaque écriture
+        # on attend le résultat de chaque tâche avec 1 seconde supplémentaire pour laisser le temps à la tâche de renvoyer son résultat
+        results =
+          Enum.map(tasks, fn task ->
+            Task.await(task, KVStore.request_timeout() + 1_000)
+          end)
+        # on vérifie qu'au moins un serveur a accepté l'écriture
+        if Enum.any?(results, fn result -> result == :ok end) do
+          :ok
+        else
+          {:error, :write_failed}
+        end
     end
   end
 
@@ -48,21 +65,62 @@ defmodule KVStore.Router do
     case replicas(key) do
       # si aucun serveur n'est disponible, on renvoie une erreur
       [] -> {:error, :no_servers}
-       # sinon, on récupère le serveur principal et on lui demande la valeur associée à la clé
-      [primary | _] -> Server.get(primary, key)
+
+      # sinon, on commence par interroger le premier serveur
+      nodes -> search_servers(nodes, key, false)
     end
   end
+
+# on gère les cas où tous les serveurs ont été interrogés sans trouver la clé
+# true et false permettent de savoir si au moins un serveur a été indisponible
+# si la liste est vide et que la valeur est true, au moins un serveur était indisponible
+defp search_servers([], _key, true), do: {:error, :replicas_unavailable}
+# si la liste est vide et que la valeur est false, aucun serveur n'était indisponible, mais aucun ne possède la clé
+defp search_servers([], _key, false), do: {:error, :not_found}
+
+# node est le serveur actuel, rest contient les serveurs suivants, key est la clé recherchée et unavailable? indique si un serveur était déjà indisponible
+defp search_servers([node | rest], key, unavailable?) do
+  # on demande au serveur actuel de rechercher la clé
+  case Server.get(node, key) do
+    # si le serveur possède la clé, on renvoie sa valeur
+    {:ok, value} ->
+      {:ok, value}
+    # si la clé est absente, on continue avec le serveur suivant
+    {:error, :not_found} ->
+      search_servers(rest, key, unavailable?)
+    # si le serveur est indisponible, on continue avec le serveur suivant et on indique avec true que le serveur est indisponible
+    {:error, _reason} ->
+      search_servers(rest, key, true)
+  end
+end
+
 
   @doc "Removes `key`.  Succeeds whether or not the key existed."
   # TODO (version 1), then version 2 like put/2.
   # on définit une fonction qui permet de supprimer une clé
   def delete(key) do
-    # on cherche les serveurs responsables de cette clé
     case replicas(key) do
       # si aucun serveur n'est disponible, on renvoie une erreur
       [] -> {:error, :no_servers}
-      # sinon, on récupère le serveur principal et on lui demande de supprimer la clé
-      [primary | _] -> Server.delete(primary, key)
+      nodes ->
+        # on parcourt chaque serveur pour lancer la suppression de la clé en parallèle
+        tasks =
+          Enum.map(nodes, fn node ->
+            # on lance une tâche qui supprime la clé sur le serveur actuel sans attendre les autres
+            Task.async(fn -> Server.delete(node, key) end)
+          end)
+        # on attend la fin de chaque tâche et on récupère son résultat
+        results =
+          Enum.map(tasks, fn task ->
+            # on ajoute une seconde au délai pour laisser le temps à la tâche de renvoyer son résultat
+            Task.await(task, KVStore.request_timeout() + 1_000)
+          end)
+        # on vérifie que tous les serveurs ont bien effectué la suppression
+        if Enum.all?(results, fn result -> result == :ok end) do
+          :ok
+        else
+          {:error, :delete_failed}
+        end
     end
   end
 

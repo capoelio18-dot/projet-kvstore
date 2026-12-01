@@ -8,7 +8,7 @@ config :kvstore,
   servers: [],
   # N: number of copies of every key.  Version 1 stores one copy; from
   # version 2 on it must be at least 3.
-  replication_factor: 1,
+  replication_factor: 3,
   # Timeout of a single remote request, in milliseconds.
   request_timeout: 5_000,
   # How long a starting node waits for its peers to answer before it declares
