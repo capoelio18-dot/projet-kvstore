@@ -72,18 +72,22 @@ defmodule KVStore.Server do
   message with a thousand entries, never a thousand messages.
   """
   @spec merge(node(), [{term(), term()}]) :: :ok | {:error, term()}
+  # TODO (version 3)
   def merge(node, entries) do
-    # TODO (version 3)
-    _ = {node, entries}
-    {:error, :not_implemented}
+    # on envoie les nouvelles entrées au serveur node pour qu'il les ajoute à ses données
+    safe_call(node, {:merge, entries})
+    # on récupère la réponse du serveur ou l'erreur si la communication échoue
+    |> unwrap()
   end
 
   @doc "Makes `node` forget `keys` -- it is no longer one of their replicas."
+  # TODO (version 3)
   @spec drop(node(), [term()]) :: :ok | {:error, term()}
   def drop(node, keys) do
-    # TODO (version 3)
-    _ = {node, keys}
-    {:error, :not_implemented}
+    # on demande au serveur node de supprimer les clés indiquées
+    safe_call(node, {:drop, keys})
+    # on récupère la réponse du serveur ou l'erreur si la communication échoue
+    |> unwrap()
   end
 
   # ------------------------------------------------------------------
@@ -134,11 +138,37 @@ defmodule KVStore.Server do
   (`KVStore.HashRing.preference_list(key, remaining, KVStore.rf())` tells you
   who they are) and send one `merge/2` per node.
   """
-  @spec handoff_all([node()]) :: :ok
+  # TODO (version 3)
   def handoff_all(remaining) do
-    # TODO (version 3)
-    _ = remaining
-    :ok
+    # on récupère toutes les paires clé-valeur stockées sur le serveur actuel
+    entries = local_entries()
+    # on parcourt les entrées pour déterminer quels serveurs doivent les recevoir
+    # on construit une map associant chaque serveur à la liste des entrées à lui envoyer
+    grouped = Enum.reduce(entries, %{}, fn {key, value}, resultat ->
+      # on cherche les serveurs qui devront stocker cette clé après notre départ
+      targets = KVStore.HashRing.preference_list(key, remaining, KVStore.rf())
+      # on ajoute la paire clé-valeur à la liste de chaque serveur destinataire
+      Enum.reduce(targets, resultat, fn node, resultat ->
+        # si le serveur n'est pas encore dans la map, on crée sa liste
+        # sinon, on ajoute la paire à sa liste existante
+        Map.update(resultat, node, [{key, value}], fn entries ->
+          [{key, value} | entries]
+        end)
+      end)
+    end)
+    # on parcourt les serveurs destinataires pour leur envoyer leurs entrées
+    # Enum.each attend la fin de chaque appel avant de passer au suivant
+    Enum.each(grouped, fn {node, entries} ->
+      # on envoie les entrées au serveur node et on vérifie le résultat du transfert
+      case merge(node, entries) do
+        :ok ->
+          # on continue si le transfert a réussi
+          :ok
+        {:error, reason} ->
+          # on interrompt le départ si le transfert échoue pour éviter de perdre des données
+          raise "Échec du transfert vers #{node}: #{inspect(reason)}"
+      end
+    end)
   end
 
   # ------------------------------------------------------------------
@@ -188,14 +218,26 @@ defmodule KVStore.Server do
     {:reply, :ok, %{state | data: Map.delete(state.data, key)}}
   end
 
-  def handle_call({:merge, _entries}, _from, state) do
-    # TODO (version 3): add every entry to the local data
-    {:reply, {:error, :not_implemented}, state}
+  # TODO (version 3): add every entry to the local data
+  # on ajoute toutes les entrées reçues aux données locales du serveur
+  def handle_call({:merge, entries}, _from, state) do
+    # on ajoute chaque entrée reçue dans les données locales sans supprimer les anciennes
+    # Enum.reduce parcourt la liste et accumule un résultat en appliquant une fonction à chaque élément
+    data = Enum.reduce(entries, state.data, fn {key, value}, resultat ->
+      Map.put(resultat, key, value)
+    end)
+    # on confirme que les entrées ont été ajoutées et on renvoie le nouvel état
+    {:reply, :ok, %{state | data: data}}
   end
 
-  def handle_call({:drop, _keys}, _from, state) do
-    # TODO (version 3): remove every key from the local data
-    {:reply, {:error, :not_implemented}, state}
+  # TODO (version 3): remove every key from the local data
+  def handle_call({:drop, keys}, _from, state) do
+    # on parcourt les clés et on les supprime progressivement de la map
+    data = Enum.reduce(keys, state.data, fn key, resultat ->
+      Map.delete(resultat, key)
+    end)
+    # on confirme la suppression et on met à jour l'état du serveur
+    {:reply, :ok, %{state | data: data}}
   end
 
   # on traite une demande local_keys pour récupérer toutes les clés stockées sur le serveur actuel
