@@ -109,7 +109,6 @@ defmodule KVStore.Membership do
   # on définit une fonction qui permet de connaître les serveurs actifs que ce noeud connaît actuellement
   # on indique que cette fonction ne prend aucun argument et renvoie la liste des noeuds serveurs connus
   @spec servers() :: [node()]
-  # on définit une fonction qui permet de connaître les serveurs actifs que ce noeud connaît actuellement
   # on utilise :persistent_term.get pour lire une information enregistrée en mémoire et la conserver tant qu'elle n'est pas modifiée ou supprimée
   # on utilise {__MODULE__, :servers} comme clé pour retrouver précisément la liste des serveurs enregistrée par Membership
   # si aucune liste n'a encore été enregistrée, on renvoie [] car aucun serveur n'est encore connu

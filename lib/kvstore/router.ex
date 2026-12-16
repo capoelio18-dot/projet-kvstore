@@ -47,8 +47,8 @@ defmodule KVStore.Router do
           Enum.map(tasks, fn task ->
             Task.await(task, KVStore.request_timeout() + 1_000)
           end)
-        # on vérifie qu'au moins un serveur a accepté l'écriture
-        if Enum.any?(results, fn result -> result == :ok end) do
+        # on vérifie que tous les serveurs ont accepté l'écriture
+        if Enum.all?(results, fn result -> result == :ok end) do
           :ok
         else
           {:error, :write_failed}
@@ -170,7 +170,6 @@ end
   # on définit une fonction qui détermine les serveurs responsables du stockage d'une clé
   @spec replicas(key()) :: [node()]
   # on utilise preference_list pour déterminer quels serveurs vont stocker cette clé
-
   # la clé pour laquelle on cherche les serveurs responsables
   # on récupère la liste des serveurs actuellement actifs, car seuls ceux-ci peuvent stocker la clé
   # on récupère le nombre de copies souhaitées pour cette clé afin de savoir combien de serveurs choisir

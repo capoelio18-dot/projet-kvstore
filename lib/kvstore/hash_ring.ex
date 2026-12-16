@@ -40,6 +40,7 @@ defmodule KVStore.HashRing do
   # TODO: implement me.  Giving every node the same score is what makes the
   # placeholder below put every key on the same node.
 
+  # on calcule un score déterministe pour chaque combinaison de clé et de serveur afin de pouvoir classer les serveurs et choisir ceux qui stockeront la clé
   @spec score(key(), node()) :: score()
   def score(key, node) do
     # on transforme le tuple {key, node} en binaire pour pouvoir le donner à la fonction de hash
