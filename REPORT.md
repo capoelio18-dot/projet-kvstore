@@ -1,3 +1,5 @@
+Elio Capoferri, Ahmed David Adinolfi et Muhamed Mehic
+
 # 1. Introduction
 
 Le stockage de données est un élément essentiel de plusieurs applications informatiques. Lorsqu'une quantité importante de données doit être stockée et accessible par plusieurs machines, un système centralisé peut rapidement devenir limité. Une solution consiste donc à répartir les données sur plusieurs serveurs afin d'améliorer la disponibilité, la capacité de stockage et surtout la tolérance aux pannes.
